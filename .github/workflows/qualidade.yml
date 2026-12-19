@@ -14,6 +14,8 @@ jobs:
           # Credencial pública EXCLUSIVA do serviço descartável deste job.
           MYSQL_ROOT_PASSWORD: somente-teste-descartavel
           MYSQL_DATABASE: test_sistema_hotel
+          MYSQL_USER: hotel_ci
+          MYSQL_PASSWORD: somente-teste-descartavel
         ports:
           - 3306:3306
         options: >-
@@ -24,7 +26,7 @@ jobs:
       DB_HOST: 127.0.0.1
       DB_PORT: '3306'
       DB_NAME: test_sistema_hotel
-      DB_USER: root
+      DB_USER: hotel_ci
       DB_PASSWORD: somente-teste-descartavel
       COOKIE_SECURE: '0'
       REQUIRE_ADMIN_MFA: '0'
