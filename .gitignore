@@ -36,3 +36,17 @@ htmlcov/
 build/
 dist/
 *.egg-info/
+
+# Cópias de segurança, chaves e dados operacionais nunca pertencem ao Git.
+backups/
+instance/
+*.sql.gz
+*.dump
+*.bak
+*.pem
+*.key
+*.p12
+*.pfx
+test-results/
+playwright-report/
+.ruff_cache/

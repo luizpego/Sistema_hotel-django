@@ -48,7 +48,7 @@
   </article>
   <article class="card section-gap">
     <div class="card-heading"><div><h2>Movimentações e pendências</h2><span class="card-hint">{{ pagos|length }} recebimento(s) no período · {{ pendencias|length }} pendência(s) em aberto · {{ resumo.clientes }} hóspede(s) cadastrado(s)</span></div></div>
-    <div class="table-wrap"><table><thead><tr><th>Pagamento / hóspede</th><th>Hospedagem</th><th>Valor</th><th>Forma</th><th>Data do recebimento</th><th>Status</th><th></th></tr></thead><tbody>
+    <div class="table-wrap" role="region" tabindex="0" aria-label="Lista de registros; use as setas para rolar se necessário"><table><caption class="sr-only">{{ titulo }} — registros</caption><thead><tr><th scope="col">Pagamento / hóspede</th><th scope="col">Hospedagem</th><th scope="col">Valor</th><th scope="col">Forma</th><th scope="col">Data do recebimento</th><th scope="col">Status</th><th scope="col">Ação</th></tr></thead><tbody>
     {% for p in pagamentos %}
       <tr><td class="primary-cell">#{{ p.id }} · {{ p.cliente }}</td><td>#{{ p.reserva_id }}</td><td>{{ moeda(p.valor) }}</td><td>{{ p.forma }}</td><td>{{ data_br(p.recebido_em) if p.recebido_em else 'Sem recebimento' }}</td><td><span class="badge {{ 'pending' if p.status == 'Pendente' else '' }}">{{ p.status }}</span></td>
       <td>{% if p.status == 'Pendente' %}<form method="post" action="{{ url_for('confirmar_pagamento',codigo=p.id) }}">{{ csrf() }}<button class="button secondary small">Confirmar</button></form>{% endif %}</td></tr>

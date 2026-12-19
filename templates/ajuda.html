@@ -1,0 +1,12 @@
+{% extends 'base.html' %}
+{% block conteudo %}
+<div class="page-heading"><div><h1>Como usar o sistema</h1><p class="subtitle">Siga estes passos. Você pode voltar a esta página quando precisar.</p></div></div>
+<div class="help-grid">
+<article class="card"><h2>1. Cadastre o hóspede</h2><p>Abra Hóspedes. Preencha o nome, CPF e telefone com DDD. Nascimento e e-mail são opcionais. Clique em Cadastrar hóspede.</p><a class="button secondary" href="{{ url_for('clientes') }}">Abrir hóspedes</a></article>
+<article class="card"><h2>2. Faça uma reserva</h2><p>Abra Hospedagens e informe as datas para consultar quartos. Escolha o hóspede e o quarto, confira as datas e clique em Criar hospedagem. O valor é calculado pelas noites reservadas.</p><a class="button secondary" href="{{ url_for('reservas') }}">Abrir hospedagens</a></article>
+<article class="card"><h2>3. Registre a entrada e a saída</h2><p>No histórico de hospedagens, use Registrar entrada quando o hóspede chegar. Quando ele sair, use Registrar saída. Confira a tela seguinte antes de confirmar. A saída libera o quarto e mantém o valor contratado.</p></article>
+<article class="card"><h2>4. Registre o pagamento</h2><p>Abra Pagamentos. Escolha a hospedagem, o valor e a forma de pagamento. Use Pendente se ainda não recebeu. Use Pago somente depois de conferir o recebimento.</p><a class="button secondary" href="{{ url_for('pagamentos') }}">Abrir pagamentos</a></article>
+<article class="card"><h2>Se algo der errado</h2><p>Leia o aviso no início da página. Os dados preenchidos são mantidos quando há um erro de validação. Se a conexão falhar, consulte a lista antes de repetir um pagamento. Peça ajuda ao responsável se a dúvida continuar.</p></article>
+<article class="card"><h2>Proteja os dados dos hóspedes</h2><p>Use apenas sua própria conta. Nunca compartilhe senhas ou códigos. Não anote números de cartão neste sistema. Ao terminar, clique em Sair da conta. Após 30 minutos sem abrir ou enviar uma página, será necessário entrar novamente.</p><p>Para ler melhor, use Aumentar letras no topo ou o zoom do navegador. Todos os botões podem ser alcançados com a tecla Tab e acionados com Enter.</p></article>
+</div>
+{% endblock %}

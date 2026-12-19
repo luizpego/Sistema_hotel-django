@@ -3,8 +3,10 @@
 <div class="brand"><div class="brand-mark">H</div><div><div class="brand-name">Hotel Barbosa</div><div class="brand-sub">Painel de gerenciamento</div></div></div>
 <h1>Acesse seu painel</h1><p class="subtitle">Entre com o acesso fornecido pelo administrador.</p>
 <form method="post">{{ csrf() }}
-<div class="field"><label for="login">Usuário</label><input id="login" name="login" autocomplete="username" required maxlength="60" autofocus></div>
+<div class="field"><label for="login">Usuário</label><input id="login" name="login" autocomplete="username" required maxlength="60" value="{{ formulario.get('login','') }}" autocapitalize="none" spellcheck="false"></div>
 <div class="field"><label for="senha">Senha</label><input id="senha" name="senha" type="password" autocomplete="current-password" required maxlength="128"></div>
+<button class="button secondary form-submit" id="mostrar-senha" type="button" aria-controls="senha" aria-pressed="false">Mostrar senha</button>
+<details class="section-gap"><summary>Minha conta usa código de segurança</summary><div class="field"><label for="codigo">Código de 6 dígitos do aplicativo autenticador</label><input id="codigo" name="codigo" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6"><small>Preencha somente se o responsável ativou duas etapas na sua conta.</small></div></details>
 <button class="button form-submit" type="submit">Entrar</button>
-</form>
+</form><p class="card-hint section-gap">Esqueceu a senha ou perdeu o autenticador? Peça ao responsável pelo sistema para recuperar seu acesso.</p>
 {% endblock %}

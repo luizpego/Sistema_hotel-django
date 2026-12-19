@@ -5,6 +5,30 @@ CREATE TABLE IF NOT EXISTS clientes (
  nascimento DATE NULL, email VARCHAR(100) NOT NULL DEFAULT '',
  ativo BOOLEAN NOT NULL DEFAULT TRUE
 ) ENGINE=InnoDB;
+
+-- Adições compatíveis com bancos anteriores. iniciar-banco não apaga dados.
+CREATE TABLE IF NOT EXISTS auditoria (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY, usuario_id INT NULL,
+ evento VARCHAR(60) NOT NULL, entidade VARCHAR(30) NOT NULL DEFAULT '',
+ registro_id INT NULL, criado_em DATETIME NOT NULL,
+ INDEX auditoria_data (criado_em)
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS sessoes (
+ id CHAR(64) PRIMARY KEY, usuario_id INT NOT NULL,
+ expira_em DATETIME NOT NULL, ultima_atividade DATETIME NOT NULL,
+ INDEX sessoes_usuario (usuario_id), INDEX sessoes_expiracao (expira_em)
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS usuario_mfa (
+ usuario_id INT PRIMARY KEY, segredo VARCHAR(255) NOT NULL, ultimo_passo BIGINT NOT NULL DEFAULT -1
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS limites_login (
+ origem CHAR(64) NOT NULL, janela DATETIME NOT NULL, tentativas INT NOT NULL,
+ PRIMARY KEY (origem,janela), INDEX limites_data (janela)
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS operacoes (
+ token CHAR(64) PRIMARY KEY, usuario_id INT NOT NULL, escopo VARCHAR(30) NOT NULL,
+ registro_id INT NULL, criado_em TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS quartos (
  id INT AUTO_INCREMENT PRIMARY KEY, numero INT NOT NULL UNIQUE,
  tipo VARCHAR(30) NOT NULL, valor_diaria DECIMAL(10,2) NOT NULL,

@@ -1,0 +1,18 @@
+{% extends 'base.html' %}
+{% block conteudo %}
+<div class="page-heading"><div><h1>Confira antes de confirmar</h1><p class="subtitle">Nada foi alterado ainda. Você pode voltar se precisar corrigir.</p></div></div>
+<article class="card confirmation-card"><h2>{{ acao }}</h2>
+{% if request.view_args %}<p>Cadastro ou hospedagem nº {{ request.view_args.codigo }}.</p>{% endif %}
+<dl class="review-list">
+{% for rotulo,valor in detalhes %}<dt>{{ rotulo }}</dt><dd>{{ valor }}</dd>{% endfor %}
+{% for campo,rotulo in [('reserva_id','Hospedagem nº'),('valor','Valor em reais'),('forma','Forma de pagamento'),('status','Situação')] %}
+{% if request.form.get(campo) %}<dt>{{ rotulo }}</dt><dd>{{ request.form[campo] }}</dd>{% endif %}
+{% endfor %}
+</dl>
+<p>Confirme somente se os dados estiverem corretos. Se estiver recebendo um pagamento, confira o recebimento antes de continuar.</p>
+<form method="post" action="{{ request.path }}">
+{% for campo,valor in request.form.items() if campo != 'confirmacao' %}<input type="hidden" name="{{ campo }}" value="{{ valor }}">{% endfor %}
+<input type="hidden" name="confirmacao" value="sim">
+<div class="actions"><a class="button secondary" href="{{ voltar }}">Voltar sem alterar</a><button class="button" type="submit">Sim, confirmar</button></div>
+</form></article>
+{% endblock %}

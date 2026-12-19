@@ -1,171 +1,181 @@
-# Hotel Barbosa — Python, Flask e MySQL
+# Hotel Barbosa — sistema hoteleiro
 
-Continuação dos fontes originais `app.py`, `cliente.py`, `quarto.py` e `templates/index.html`.
-A identidade visual utiliza o HTML fornecido pelo proprietário: azul-marinho, azul, dourado,
-menu lateral, cartões e tabelas. O repositório visual informado retornou “Repository not found”;
-o HTML enviado depois foi usado como referência. Não havia imagens externas nesse HTML.
-O destino Git continha somente `sistema_hotel.lnk`; o histórico e o atalho foram preservados.
+Aplicação **Flask + MySQL**, com interface em português para pessoas sem conhecimento
+técnico. O nome histórico do repositório contém “django”, mas o projeto não usa Django.
 
-## Instalar e executar no Windows
+## O que esta versão oferece
 
-Requisitos: Python 3.11 ou superior e MySQL 8.0.16 ou superior. O MySQL Server 8.0 foi
-encontrado neste computador. O Workbench é uma interface; o serviço MySQL também deve estar iniciado.
-Abra o terminal na pasta deste README:
+- Hóspedes, quartos e funcionários: cadastro, busca, edição e desativação com histórico.
+- Reservas por período, consulta de disponibilidade, entrada e saída de hóspedes.
+- Pagamentos parciais, confirmação de recebimento e relatórios mensais/anuais/personalizados.
+- Texto maior, botões de pelo menos 48px, contraste reforçado, navegação por teclado,
+  ajuda passo a passo, avisos persistentes e confirmação antes de ações importantes.
+- Preservação dos campos após erros, controle para ampliar letras e listas em páginas de 25 registros.
+- Contas individuais, perfis administrador/recepção, MFA TOTP, sessões revogáveis,
+  auditoria e prevenção de reenvios de reservas/pagamentos/alterações de situação.
+
+## Instalar no Windows (responsável técnico)
+
+Requisitos: Python 3.11+ e MySQL 8.0.16+ com InnoDB. O Workbench é uma interface;
+o serviço MySQL também precisa estar instalado e iniciado. Abra o terminal nesta pasta:
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements.txt
 Copy-Item .env.example .env
-.\.venv\Scripts\python -c "import secrets; print(secrets.token_urlsafe(48))"
+.\.venv\Scripts\python -c "import secrets; print(secrets.token_urlsafe(64))"
+.\.venv\Scripts\python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-Copie a chave gerada para `SECRET_KEY` no `.env`. Preencha também o usuário, senha,
-host, porta e nome do banco. O exemplo não contém credenciais reais e não é uma configuração pronta.
+Copie a primeira chave para `SECRET_KEY` e a segunda para `MFA_ENCRYPTION_KEY` no `.env`.
+Guarde a chave MFA em um cofre separado do backup do banco. Preencha DB_HOST, DB_PORT,
+DB_NAME, DB_USER e DB_PASSWORD. Não há senha ou banco de uso real incluído na entrega.
 
-No MySQL Workbench, conecte-se com uma conta administradora e execute os comandos abaixo.
-Substitua a senha ilustrativa por uma senha exclusiva. Não use a conta root no aplicativo:
-
-```sql
-CREATE DATABASE sistema_hotel CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE USER 'hotel_app'@'localhost' IDENTIFIED BY 'SUBSTITUA_POR_SENHA_FORTE';
-GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, REFERENCES
-ON sistema_hotel.* TO 'hotel_app'@'localhost';
-```
-
-Use `DB_HOST=localhost` se necessário para corresponder ao usuário criado. Ajuste a porta
-ao serviço instalado. As tabelas são criadas pelo arquivo `banco.sql`, sem apagar dados:
+Crie no MySQL um banco vazio `sistema_hotel` com charset utf8mb4 e uma conta dedicada.
+Não use root na aplicação. A conta de instalação precisa de CREATE/REFERENCES e
+privilégios nas tabelas para inicializar o esquema. Use senha exclusiva definida pelo administrador.
 
 ```powershell
 .\.venv\Scripts\python -m flask --app app iniciar-banco
 .\.venv\Scripts\python -m flask --app app criar-usuario --login administrador --perfil admin
-.\.venv\Scripts\python app.py
-```
-
-A senha é solicitada de forma oculta e precisa ter de 12 a 128 caracteres. Não existe
-usuário ou senha padrão. Acesse http://127.0.0.1:5000 e entre com o usuário criado.
-Também é possível abrir `banco.sql` no Workbench, selecionar o banco criado e executá-lo.
-Após a criação das tabelas, o administrador do banco pode revogar CREATE e REFERENCES do usuário da aplicação.
-
-Para criar um recepcionista ou revogar um acesso:
-
-```powershell
-.\.venv\Scripts\python -m flask --app app criar-usuario --login recepcao --perfil recepcao
-.\.venv\Scripts\python -m flask --app app desativar-usuario recepcao
-```
-
-O cadastro de funcionários descreve a equipe; a conta de usuário controla o acesso.
-São cadastros separados. Apenas o administrador mantém quartos e funcionários,
-desativa cadastros e acessa relatórios. A recepção consulta quartos, cadastra e edita
-hóspedes e opera reservas e pagamentos. Revogar um usuário invalida também suas sessões abertas.
-
-## Funcionamento e regras
-
-- Hóspedes: cadastro, consulta por nome/CPF, edição, desativação e reativação. CPF é
-  normalizado e validado pelos dígitos verificadores; telefone exige DDD e 10 ou 11 dígitos.
-- Quartos: número único, tipo, capacidade, banheiro, diária e valor mensal informativo.
-  A cobrança implementada usa diárias; o valor mensal não gera cobrança automática.
-- Funcionários: nome, CPF único, telefone e cargo. Associação opcional à reserva.
-- Reservas: entrada e saída previstas, cliente e quarto ativos. A saída precisa ser
-  posterior à entrada. O dia de saída pode ser o dia de entrada da próxima reserva.
-  Consulte a disponibilidade pelas duas datas antes de escolher o quarto.
-- A confirmação usa uma transação e `SELECT ... FOR UPDATE` no quarto. Assim, duas
-  requisições concorrentes não confirmam o mesmo período. Os demais dados também são
-  verificados novamente dentro da transação. Um conflito técnico pode pedir nova tentativa.
-- Check-in: apenas dentro do período reservado e com quarto fisicamente desocupado.
-  Check-out libera o quarto e registra a saída real, preservando o período contratado.
-  O total é o número de noites reservadas multiplicado pela diária registrada na reserva.
-  Mudanças futuras na diária do quarto não alteram valores já contratados.
-- Reservas futuras mantêm o quarto desocupado até o check-in. O dashboard mostra a
-  ocupação física atual; o filtro de disponibilidade considera reservas por período.
-- Desativação preserva o histórico e os números/CPFs únicos. É bloqueada quando há
-  reservas ativas associadas. Cadastros inativos podem ser reativados.
-- Reservas sem check-in nem pagamentos podem ser canceladas. Com pagamentos lançados,
-  o cancelamento é bloqueado para preservar o financeiro.
-- Pagamentos: valores parciais, pendentes ou pagos. A soma não pode superar o total
-  contratado. Confirmar um pagamento duas vezes não duplica o recebimento.
-- Relatórios: recebimentos no período pela data de confirmação e todos os pagamentos
-  pendentes lançados. Exportação CSV protegida contra fórmulas em nomes. O relatório
-  não representa contas a receber ainda não lançadas na tela de pagamentos.
-
-## Segurança e operação
-
-SQL parametrizado, hash de senha Werkzeug, CSRF em todos os POSTs, cookies HttpOnly e
-SameSite, sessão de oito horas, saída por POST, bloqueio de conta por quinze minutos
-após cinco erros e autorização conferida no servidor. O Jinja escapa os valores HTML.
-Credenciais e dados pessoais não são registrados em logs da aplicação. `.env` e `.venv`
-são ignorados pelo Git. Os testes usam dados fictícios.
-
-O servidor de desenvolvimento executa sem debug e somente no computador local.
-Para servir o aplicativo de forma mais estável, na pasta do projeto:
-
-```powershell
 .\.venv\Scripts\waitress-serve --host=127.0.0.1 --port=5000 app:app
 ```
 
-Antes de uso real por uma rede, configure um proxy HTTPS, `COOKIE_SECURE=1`, backup
-regular do MySQL e permissões do banco com privilégio mínimo. A aplicação não configura
-HTTPS, firewall ou backup automaticamente. Proteja o `.env` com as permissões do Windows.
-Para disponibilizar em rede, configure o proxy de forma consciente; o endereço padrão é local.
+O comando solicita a senha sem exibi-la e exige 12 a 128 caracteres. Acesse
+http://127.0.0.1:5000. Não existe conta/senha padrão. O `.env` é carregado a partir
+da pasta do aplicativo, independentemente da pasta em que o terminal foi aberto.
 
-## Como entender o código
+Após instalar as tabelas, retire CREATE/REFERENCES e use privilégios por tabela,
+conforme [SECURITY.md](SECURITY.md). O servidor web não precisa de permissão de migração.
 
-- `app.py`: recebe `request.form.get()`, valida e chama SQL ou a classe Reserva;
-  envia os resultados ao HTML com `render_template()`.
-- `cliente.py`, `quarto.py`, `funcionario.py`: objetos simples com atributos e getters.
-  Os métodos do Quarto original foram colocados dentro da classe.
-- `reserva.py`: cálculo e transações de reserva, check-in, check-out e cancelamento.
-- `banco.py`: conexão, consultas e uma função de transação. `with transacao()` abre
-  a conexão, confirma ao terminar e desfaz alterações em caso de erro.
-- `validacao.py`: regras de CPF, telefone, datas, inteiros e valores monetários com Decimal.
-- `banco.sql`: tabelas, índices e chaves estrangeiras que protegem o histórico.
-- `templates/`: HTML Jinja; `base.html` reaproveita o menu e a proteção dos formulários.
-- `static/style.css`: estilo adaptado da interface fornecida, inclusive para celular.
-- `tests/test_sistema.py`: testes com cliente Flask e MySQL real, inclusive concorrência.
+## Atualizar uma instalação existente
 
-Os poucos nomes de tabela montados no SQL vêm de uma lista fixa no Python. Valores
-de formulário e busca sempre são enviados pelos parâmetros `%s` do conector.
+1. Faça backup e confirme sua restauração num banco separado.
+2. Pare o processo web durante a atualização, preservando `.env` e banco existentes.
+3. Atualize os fontes e instale `requirements.txt` no ambiente virtual.
+4. Execute `flask --app app iniciar-banco` com a conta de migração. As cinco tabelas
+   novas são aditivas; nenhum registro antigo é removido. O comando não transforma
+   esquemas anteriores incompatíveis: compare a estrutura com `banco.sql` antes de atualizar.
+5. Entre novamente: cookies de sessões da versão anterior deixam de ser aceitos.
+6. Configure MFA dos administradores antes de ativar o modo de produção.
 
-## Repetir os testes
-
-Crie um banco separado, por exemplo `test_sistema_hotel`, conceda acesso a ele e configure
-DB_NAME para esse banco somente durante os testes. Use um `.env` separado ou variáveis
-do terminal. **Os testes limpam todas as tabelas desse banco antes de cada caso.**
-O teste recusa nomes de banco que não começam por `test_` e não substitui MySQL por SQLite.
+## Contas e autenticação em duas etapas
 
 ```powershell
-.\.venv\Scripts\python -m unittest discover -s tests -v
+.\.venv\Scripts\python -m flask --app app criar-usuario --login recepcionista --perfil recepcao
+.\.venv\Scripts\python -m flask --app app configurar-mfa administrador
+.\.venv\Scripts\python -m flask --app app redefinir-senha administrador
+.\.venv\Scripts\python -m flask --app app revogar-sessoes administrador
+.\.venv\Scripts\python -m flask --app app desativar-usuario recepcionista
+.\.venv\Scripts\python -m flask --app app limpar-seguranca
 ```
 
-Use os mesmos DB_HOST, DB_PORT, DB_USER, DB_PASSWORD e SECRET_KEY descritos acima,
-apontando exclusivamente para o banco descartável. Consulte `RELATORIO.md` para o resultado da entrega.
+`configurar-mfa` mostra uma chave/URI apenas no terminal privado do administrador.
+Cadastre-a no aplicativo autenticador e confirme o código solicitado. Não grave essa
+saída em logs nem em capturas de tela. Para substituir um autenticador perdido, repita
+o comando após verificar a identidade do usuário. Não há bypass por código universal.
+O último código utilizado não pode ser reutilizado; aguarde o próximo código para entrar.
+O passo do TOTP usa UTC, independentemente do fuso do servidor.
 
-## Limitações desta versão
+Na tela de entrada, abra “Minha conta usa código de segurança” e preencha os seis dígitos.
+Em produção, contas admin precisam de MFA; a opção também está disponível à recepção.
+Redefinir senha e configurar MFA revogam as sessões abertas. Recuperação de acesso é
+feita pelo responsável via terminal; não há recuperação por e-mail nesta versão.
 
-Não inclui emissão fiscal, integração bancária, estornos, alteração de períodos já
-reservados, prorrogação automática, descontos, cobrança de excedentes ou cobrança mensal.
-Saída antecipada mantém o total contratado; atraso na saída precisa ser tratado pelo
-responsável. Mesmo após a saída prevista, um quarto fisicamente ocupado impede novo check-in.
-Não há recuperação de senha por e-mail, MFA ou trilha completa de auditoria. A criação
-e revogação de contas são feitas pelo terminal administrativo. As listas não têm paginação.
-Relatórios oferecem os filtros mensal, anual e personalizado, gráfico dos recebimentos,
-exportação CSV e impressão pelo navegador.
+O cadastro de funcionários descreve a equipe e não cria contas de acesso.
+Administradores mantêm quartos/funcionários, desativam cadastros e acessam relatórios.
+A recepção consulta quartos, mantém hóspedes e opera hospedagens/pagamentos.
+As permissões são verificadas no servidor e não dependem de esconder botões.
 
-## Administrador inicial
+`criar-admin` permanece disponível para instalações automatizadas: lê
+ADMIN_INITIAL_LOGIN/ADMIN_INITIAL_PASSWORD do ambiente e preserva contas já existentes.
+Remova a senha inicial do ambiente após a criação.
 
-Para criar um administrador inicial com o login desejado, preencha localmente no `.env`:
+## Publicação em rede
+
+Leia [SECURITY.md](SECURITY.md) antes de expor o serviço. Configure proxy HTTPS,
+certificado válido, firewall, backup e monitoramento. No `.env`:
 
 ```dotenv
-ADMIN_INITIAL_LOGIN=admin
-ADMIN_INITIAL_PASSWORD=
+APP_ENV=production
+COOKIE_SECURE=1
+REQUIRE_ADMIN_MFA=1
+TRUSTED_HOSTS=hotel.seu-dominio.com.br
+TRUST_PROXY=0
 ```
 
-Defina a senha no campo vazio (de 12 a 128 caracteres) e execute:
+Habilite `TRUST_PROXY=1` somente se um único proxy controlado sobrescrever os cabeçalhos
+encaminhados e a porta WSGI não estiver acessível por outras máquinas. Também configure
+Waitress para confiar exclusivamente nesse proxy, seguindo sua documentação.
+MySQL remoto em produção exige DB_SSL_CA e verificação do certificado/nome do servidor.
+O modo de produção exige as chaves e não aceita root nem senha de banco vazia.
+Esses controles não instalam certificado, criptografia de disco, firewall ou backups.
+
+## Regras de negócio importantes
+
+- Datas de reserva não se sobrepõem no mesmo quarto. O dia de saída pode ser a entrada
+  da próxima reserva. Uma transação bloqueia o quarto ao confirmar a reserva.
+- O total é o número de noites reservadas multiplicado pela diária registrada na
+  reserva; mudanças futuras na diária não alteram contratos existentes.
+- Entrada só ocorre dentro do período reservado e com quarto fisicamente livre.
+  Saída libera o quarto, registra a data real e preserva o valor contratado.
+- Reserva sem entrada/pagamentos pode ser cancelada. Com pagamentos, o cancelamento
+  é bloqueado: esta versão não implementa estornos.
+- A soma de pagamentos e pendências não pode superar o total contratado. Reenviar
+  o mesmo formulário não duplica reserva ou pagamento; confirmar recebimento é idempotente.
+- Desativar preserva o histórico e é bloqueado por reservas ativas. Reenviar a mesma
+  alteração de situação não desfaz acidentalmente a primeira alteração.
+- “Cartão” indica uma forma externa de recebimento. Não há campos para número/CVV.
+- Relatórios usam a data de recebimento; pendências incluem todos os lançamentos ainda
+  abertos, mesmo fora do período. Saldos que não foram lançados não entram como pendência.
+- O valor mensal do quarto é informativo. Não há cobrança mensal automática.
+- Horários operacionais são de America/Sao_Paulo, armazenados sem fuso no MySQL.
+  Servidor e estações precisam de relógios sincronizados.
+
+## Estrutura para manutenção
+
+| Arquivo | Responsabilidade |
+| --- | --- |
+| app.py | Rotas, cadastros e relatórios; adapta requisições a serviços |
+| seguranca.py | Políticas de ambiente, autenticação, MFA, sessões, CSRF e headers |
+| financeiro.py | Regras transacionais e limites dos pagamentos |
+| reserva.py | Disponibilidade, cálculo e movimentação das hospedagens |
+| auditoria.py | Eventos mínimos, no mesmo commit da operação |
+| operacoes.py | Tokens únicos de idempotência persistentes |
+| paginacao.py | Contagem e limites de consultas das listas |
+| banco.py / banco.sql | Conexões, transações e esquema aditivo |
+| validacao.py / relogio.py | Validações e relógio operacional compartilhado |
+| templates/ / static/ | Telas Jinja, CSS e JS progressivo local |
+| tests/test_sistema.py | Integração com MySQL real, inclusive concorrência |
+
+Os comentários explicam decisões de segurança, bloqueios e contratos de manutenção.
+Não existe criptografia própria: Werkzeug, PyOTP e cryptography fornecem os mecanismos.
+Veja [CONTRIBUTING.md](CONTRIBUTING.md) para critérios de alteração.
+
+## Testes e evolução
+
+Crie um banco **descartável** cujo nome comece com `test_`, configure DB_NAME/DB_USER/
+DB_PASSWORD e uma SECRET_KEY de teste. Configure MFA_ENCRYPTION_KEY com uma chave de
+teste, APP_ENV=local, COOKIE_SECURE=0 e REQUIRE_ADMIN_MFA=0.
+**A suíte limpa as tabelas desse banco a cada teste. Nunca use o banco do hotel.**
 
 ```powershell
-.\.venv\Scripts\python -m flask --app app criar-admin
+.\.venv\Scripts\python -m pip install -r requirements-dev.txt
+.\.venv\Scripts\ruff check .
+.\.venv\Scripts\python -m unittest discover -s tests -v
+.\.venv\Scripts\python -m pip_audit -r requirements.txt
 ```
 
-O comando usa hash de senha e preserva qualquer conta que já possua esse login,
-sem redefinir a senha, o perfil ou a situação. Remova ADMIN_INITIAL_PASSWORD do `.env`
-após a criação. A senha genérica solicitada foi criada somente na base local de prévia;
-ela não é incluída nos arquivos do Git. Use uma senha exclusiva para uso real.
+O GitHub Actions repete os testes com MySQL descartável. Dependabot propõe atualizações.
+O sucesso remoto depende da execução do workflow no GitHub; não substitui os testes locais.
+Resultados desta revisão estão em [RELATORIO.md](RELATORIO.md).
+
+## Limites e operação contínua
+
+Não inclui emissão fiscal, gateway bancário, estornos, descontos, extensão de estadia,
+cobrança de atraso, alteração de reservas nem política automatizada de exclusão/anonimização.
+Os históricos de cadastros/reservas/pagamentos são paginados; seletores e relatórios ainda
+podem crescer e exigem avaliação de capacidade em hotéis de grande volume.
+Não há garantia de disponibilidade, auditoria imutável, certificação WCAG/LGPD/PCI nem
+teste com usuários idosos reais realizado nesta entrega. Combine testes automatizados
+com avaliação por usuários, leitor de tela e operação de restauração de backups.

@@ -1,7 +1,49 @@
-// O servidor continua responsável pelos dados e pelas validações dos formulários.
-for (const aviso of document.querySelectorAll('.toast.show')) {
-    setTimeout(() => aviso.classList.remove('show'), 3600);
+// Melhorias progressivas: salvar, confirmar e validar continuam no servidor.
+const letras = document.getElementById('letras');
+function aplicarLetras(grandes) {
+    document.documentElement.classList.toggle('letras-grandes', grandes);
+    if (letras) {
+        letras.textContent = grandes ? 'Restaurar letras' : 'Aumentar letras';
+        letras.setAttribute('aria-pressed', String(grandes));
+    }
 }
+try { aplicarLetras(localStorage.getItem('hotel-letras') === 'grandes'); } catch { /* Preferência opcional. */ }
+if (letras) letras.addEventListener('click', () => {
+    const grandes = !document.documentElement.classList.contains('letras-grandes');
+    aplicarLetras(grandes);
+    try { localStorage.setItem('hotel-letras', grandes ? 'grandes' : 'padrao'); } catch { /* Funciona sem armazenamento. */ }
+});
+for (const botao of document.querySelectorAll('.close-message')) {
+    botao.addEventListener('click', () => {
+        botao.closest('.message').remove();
+        document.getElementById('conteudo').focus();
+    });
+}
+document.querySelector('.message.error')?.focus();
+const mostrarSenha = document.getElementById('mostrar-senha');
+if (mostrarSenha) mostrarSenha.addEventListener('click', () => {
+    const campo = document.getElementById('senha');
+    const mostrar = campo.type === 'password';
+    campo.type = mostrar ? 'text' : 'password';
+    mostrarSenha.textContent = mostrar ? 'Ocultar senha' : 'Mostrar senha';
+    mostrarSenha.setAttribute('aria-pressed', String(mostrar));
+});
+const avisoSessao = document.getElementById('aviso-sessao');
+if (avisoSessao) {
+    setTimeout(() => { avisoSessao.hidden = false; }, (Number(avisoSessao.dataset.limite) - 120) * 1000);
+}
+// Evita cliques acidentais; a idempotência no banco protege também sem JS.
+for (const form of document.querySelectorAll('form[method="post"]')) {
+    form.addEventListener('submit', () => {
+        for (const botao of form.querySelectorAll('button[type="submit"],button:not([type])')) {
+            botao.disabled = true;
+            botao.dataset.enviando = 'sim';
+        }
+    });
+}
+window.addEventListener('pageshow', () => {
+    for (const botao of document.querySelectorAll('[data-enviando]')) botao.disabled = false;
+});
 
 const tipoRelatorio = document.getElementById('relatorio-tipo');
 

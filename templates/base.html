@@ -7,16 +7,21 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
+<a class="skip-link" href="#conteudo">Ir para o conteúdo</a>
 {% macro csrf() %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% endmacro %}
 {% macro moeda(valor) %}R$ {{ '{:,.2f}'.format(valor|float).replace(',', 'X').replace('.', ',').replace('X', '.') }}{% endmacro %}
+{% macro operacao() %}<input type="hidden" name="operacao_token" value="{{ formulario.get('operacao_token') or novo_token() }}">{% endmacro %}
 {% macro data_br(valor) %}{{ valor.strftime('%d/%m/%Y') if valor else '—' }}{% endmacro %}
+{% macro navegar(p) %}
+{% if p.paginas > 1 %}<nav class="pagination" aria-label="Páginas da lista"><p>Página {{ p.atual }} de {{ p.paginas }} · {{ p.total }} registros</p><div class="actions">{% if p.anterior %}<a class="button secondary" href="{{ p.anterior }}">Página anterior</a>{% endif %}{% if p.proxima %}<a class="button secondary" href="{{ p.proxima }}">Próxima página</a>{% endif %}</div></nav>{% endif %}
+{% endmacro %}
 {% if usuario %}
 <div class="layout">
   <aside class="sidebar">
     <div class="brand"><div class="brand-mark">H</div><div><div class="brand-name">Hotel Barbosa</div><div class="brand-sub">Painel de gerenciamento</div></div></div>
     <div class="nav-label">Menu principal</div>
     <nav class="nav" aria-label="Menu principal">
-    {% for rota, icone, nome in [('inicio','⌂','Visão geral'),('clientes','♙','Hóspedes'),('quartos','▦','Quartos'),('reservas','▤','Hospedagens'),('pagamentos','＄','Pagamentos'),('funcionarios','♧','Funcionários'),('relatorios','▥','Relatórios')] %}
+    {% for rota, icone, nome in [('inicio','⌂','Visão geral'),('clientes','♙','Hóspedes'),('quartos','▦','Quartos'),('reservas','▤','Hospedagens'),('pagamentos','＄','Pagamentos'),('funcionarios','♧','Funcionários'),('relatorios','▥','Relatórios'),('ajuda','?','Como usar')] %}
       {% if usuario.perfil == 'admin' or rota not in ['funcionarios','relatorios'] %}
       <a href="{{ url_for(rota) }}" class="{{ 'active' if pagina == rota else '' }}" {% if pagina == rota %}aria-current="page"{% endif %}><span class="nav-icon" aria-hidden="true">{{ icone }}</span>{{ nome }}</a>
       {% endif %}
@@ -24,18 +29,20 @@
     </nav>
     <div class="sidebar-note"><strong>Uma estadia especial</strong>Gerencie seu hotel com praticidade e cuidado.</div>
   </aside>
-  <main class="main">
+  <main class="main" id="conteudo" tabindex="-1">
     <header class="topbar"><div class="crumb">Hotel Barbosa / <strong id="breadcrumb">{{ titulo }}</strong></div>
       <div class="top-actions">
         <div class="connection"><span id="connection-dot" class="dot {{ 'offline' if banco_indisponivel else '' }}" aria-hidden="true"></span><span id="connection-text">{{ 'Banco indisponível' if banco_indisponivel else 'Banco conectado' }}</span></div>
-        <div class="avatar" aria-label="Hotel Barbosa">HB</div>
-        <form method="post" action="{{ url_for('sair') }}">{{ csrf() }}<button class="button secondary small" title="Sair da conta {{ usuario.login }}">Sair</button></form>
+        <span class="account-name">Conta: {{ usuario.login }}</span>
+        <form method="post" action="{{ url_for('sair') }}">{{ csrf() }}<button class="button secondary small" title="Sair da conta {{ usuario.login }}">Sair da conta</button></form>
       </div>
     </header>
     <div class="content">
-{% else %}<main class="login-shell"><div class="card login-card">{% endif %}
+    <div class="reading-tools" aria-label="Tamanho das letras"><button class="button secondary" type="button" id="letras">Aumentar letras</button><a class="button secondary" href="{{ url_for('ajuda') }}">Preciso de ajuda</a></div>
+    <div class="message warning" id="aviso-sessao" role="status" hidden data-limite="{{ sessao_limite }}"><p>Seu acesso vai terminar em cerca de dois minutos. Deseja continuar?</p><form method="post" action="{{ url_for('continuar_sessao') }}">{{ csrf() }}<button class="button">Continuar usando</button></form></div>
+{% else %}<main class="login-shell" id="conteudo" tabindex="-1"><div class="card login-card">{% endif %}
     {% for categoria, mensagem in get_flashed_messages(with_categories=true) %}
-      <div class="{{ 'toast show' if usuario else 'message' }} {{ categoria }}" role="status" aria-live="polite">{{ mensagem }}</div>
+      <div class="message {{ categoria }}" role="{{ 'alert' if categoria == 'error' else 'status' }}" tabindex="-1"><strong>{{ 'Confira este aviso: ' if categoria == 'error' else 'Concluído: ' }}</strong>{{ mensagem }}<button class="button secondary close-message" type="button">Fechar aviso</button></div>
     {% endfor %}
     <section class="page active" id="page-{{ pagina|default('acesso') }}">{% block conteudo %}{% endblock %}</section>
 {% if usuario %}</div></main></div>{% else %}</div></main>{% endif %}
