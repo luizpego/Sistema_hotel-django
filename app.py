@@ -12,13 +12,16 @@ from flask import Flask, abort, flash, g, redirect, render_template, request, ur
 from werkzeug.security import generate_password_hash
 
 from auditoria import registrar
-from banco import conectar, consultar, executar, transacao
+from backup import registrar_comandos as registrar_backup
+from banco import conectar, consultar, transacao
 from cliente import Cliente
 from financeiro import registrar_pagamento
 from funcionario import Funcionario
 from operacoes import concluir as concluir_operacao
 from operacoes import iniciar as iniciar_operacao
 from paginacao import consultar_pagina
+from politicas import validar_senha
+from privacidade import registrar_filtros
 from quarto import Quarto
 from reserva import Reserva, agora, movimentar
 from seguranca import configurar, exigir_admin
@@ -26,6 +29,8 @@ from validacao import cpf_valido, data, dinheiro, inteiro, telefone_valido, text
 
 app = Flask(__name__)
 configurar(app)
+registrar_backup(app)
+registrar_filtros(app)
 MODULOS = {"clientes": "Hóspedes", "quartos": "Quartos", "funcionarios": "Funcionários"}
 MESES = [
     "Janeiro",
@@ -144,6 +149,8 @@ def mostrar_cadastro(modulo):
         if not itens:
             abort(404)
         edicao = itens[0]
+    with transacao() as cursor:
+        registrar(cursor, "cadastro.consultado", modulo, edicao["id"] if edicao else None)
     return render_template(
         "cadastro.html",
         pagina=modulo,
@@ -530,6 +537,8 @@ def relatorios():
             mimetype="text/csv",
             headers={"Content-Disposition": "attachment; filename=relatorio-hotel.csv"},
         )
+    with transacao() as cursor:
+        registrar(cursor, "relatorio.consultado")
     return render_template(
         "relatorios.html",
         pagina="relatorios",
@@ -555,7 +564,7 @@ def relatorios():
 @app.cli.command("iniciar-banco")
 def iniciar_banco():
     """Cria as tabelas sem apagar dados existentes."""
-    conexao = conectar()
+    conexao = conectar(administrativo=True)
     cursor = conexao.cursor()
     try:
         sql = Path(__file__).with_name("banco.sql").read_text(encoding="utf-8")
@@ -576,13 +585,16 @@ def iniciar_banco():
 def criar_usuario(login, perfil, password):
     """Cria um acesso independente do cadastro de funcionários."""
     login = login.strip().lower()
-    if not re.fullmatch(r"[a-z0-9_.-]{3,60}", login) or len(password) < 12 or len(password) > 128:
-        raise click.ClickException("Login: 3 a 60 letras/números/_.-. Senha: 12 a 128 caracteres.")
+    if not re.fullmatch(r"[a-z0-9_.-]{3,60}", login):
+        raise click.ClickException("Login: 3 a 60 letras/números/_.-.")
+    validar_senha(password, login)
     try:
-        executar(
-            "INSERT INTO usuarios (login,senha_hash,perfil) VALUES (%s,%s,%s)",
-            (login, generate_password_hash(password), perfil),
-        )
+        with transacao(administrativo=True) as cursor:
+            cursor.execute(
+                "INSERT INTO usuarios (login,senha_hash,perfil) VALUES (%s,%s,%s)",
+                (login, generate_password_hash(password), perfil),
+            )
+            registrar(cursor, "usuario.criado", "usuarios", cursor.lastrowid)
     except mysql.connector.IntegrityError:
         raise click.ClickException("Login já cadastrado.") from None
     click.echo("Usuário criado.")
@@ -591,14 +603,14 @@ def criar_usuario(login, perfil, password):
 @app.cli.command("desativar-usuario")
 @click.argument("login")
 def desativar_usuario(login):
-    """Revoga o acesso, incluindo sessões já abertas."""
-    with transacao() as cursor:
-        cursor.execute("UPDATE usuarios SET ativo=0 WHERE login=%s", (login.strip().lower(),))
-        cursor.execute(
-            "DELETE FROM sessoes WHERE usuario_id IN (SELECT id FROM usuarios WHERE login=%s)",
-            (login.strip().lower(),),
-        )
-        registrar(cursor, "usuario.desativado")
+    """Revoga o acesso e as sessões, preservando o identificador na auditoria."""
+    with transacao(administrativo=True) as cursor:
+        cursor.execute("SELECT id FROM usuarios WHERE login=%s FOR UPDATE", (login.strip().lower(),))
+        usuario = cursor.fetchone()
+        if usuario:
+            cursor.execute("UPDATE usuarios SET ativo=0 WHERE id=%s", (usuario["id"],))
+            cursor.execute("DELETE FROM sessoes WHERE usuario_id=%s", (usuario["id"],))
+            registrar(cursor, "usuario.desativado", "usuarios", usuario["id"])
     click.echo("Acesso desativado, se existente.")
 
 
@@ -607,15 +619,18 @@ def criar_admin():
     """Cria o administrador inicial usando somente configurações locais do .env."""
     login = os.getenv("ADMIN_INITIAL_LOGIN", "admin").strip().lower()
     senha = os.getenv("ADMIN_INITIAL_PASSWORD", "")
-    if not re.fullmatch(r"[a-z0-9_.-]{3,60}", login) or not 12 <= len(senha) <= 128:
+    if not re.fullmatch(r"[a-z0-9_.-]{3,60}", login):
         raise click.ClickException(
-            "Configure ADMIN_INITIAL_LOGIN e ADMIN_INITIAL_PASSWORD no .env; a senha precisa ter de 12 a 128 caracteres."
+            "Configure ADMIN_INITIAL_LOGIN e ADMIN_INITIAL_PASSWORD no .env; use uma senha exclusiva de 15 a 128 caracteres."
         )
+    validar_senha(senha, login)
     try:
-        executar(
-            "INSERT INTO usuarios (login,senha_hash,perfil) VALUES (%s,%s,%s)",
-            (login, generate_password_hash(senha), "admin"),
-        )
+        with transacao(administrativo=True) as cursor:
+            cursor.execute(
+                "INSERT INTO usuarios (login,senha_hash,perfil) VALUES (%s,%s,%s)",
+                (login, generate_password_hash(senha), "admin"),
+            )
+            registrar(cursor, "usuario.criado", "usuarios", cursor.lastrowid)
     except mysql.connector.IntegrityError:
         click.echo("O login já existe. A senha, o perfil e a situação da conta foram preservados.")
         return

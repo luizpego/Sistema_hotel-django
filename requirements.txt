@@ -5,3 +5,4 @@ waitress==3.0.2
 tzdata==2026.6
 pyotp==2.12.5
 cryptography==51.0.1
+zxcvbn==4.5.0

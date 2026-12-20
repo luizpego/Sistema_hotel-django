@@ -3,6 +3,14 @@
 Aplicação **Flask + MySQL**, com interface em português para pessoas sem conhecimento
 técnico. O nome histórico do repositório contém “django”, mas o projeto não usa Django.
 
+## Atualização de segurança dos dados
+
+Leia [ATUALIZACAO_SEGURANCA.md](ATUALIZACAO_SEGURANCA.md) antes de atualizar uma
+instalação. A versão passa a exigir MFA para todos em produção, senhas novas menos
+previsíveis, credenciais privadas para o CLI e esquema de auditoria adicional.
+O lançador recomendado é `python servidor.py` (local) ou `python servidor.py --producao`.
+Backups cifrados e restauração em banco separado estão disponíveis pelo CLI.
+
 ## O que esta versão oferece
 
 - Hóspedes, quartos e funcionários: cadastro, busca, edição e desativação com histórico.
@@ -41,7 +49,7 @@ privilégios nas tabelas para inicializar o esquema. Use senha exclusiva definid
 .\.venv\Scripts\waitress-serve --host=127.0.0.1 --port=5000 app:app
 ```
 
-O comando solicita a senha sem exibi-la e exige 12 a 128 caracteres. Acesse
+O comando solicita a senha sem exibi-la e exige 15 a 128 caracteres. Acesse
 http://127.0.0.1:5000. Não existe conta/senha padrão. O `.env` é carregado a partir
 da pasta do aplicativo, independentemente da pasta em que o terminal foi aberto.
 
@@ -53,13 +61,19 @@ conforme [SECURITY.md](SECURITY.md). O servidor web não precisa de permissão d
 1. Faça backup e confirme sua restauração num banco separado.
 2. Pare o processo web durante a atualização, preservando `.env` e banco existentes.
 3. Atualize os fontes e instale `requirements.txt` no ambiente virtual.
-4. Execute `flask --app app iniciar-banco` com a conta de migração. As cinco tabelas
-   novas são aditivas; nenhum registro antigo é removido. O comando não transforma
+4. Execute `flask --app app iniciar-banco` com a conta de migração. As tabelas
+   de segurança são aditivas; nenhum registro antigo é removido. O comando não transforma
    esquemas anteriores incompatíveis: compare a estrutura com `banco.sql` antes de atualizar.
 5. Entre novamente: cookies de sessões da versão anterior deixam de ser aceitos.
-6. Configure MFA dos administradores antes de ativar o modo de produção.
+6. Configure MFA de todos os operadores antes de ativar o modo de produção.
 
 ## Contas e autenticação em duas etapas
+
+Em produção, forneça DB_ADMIN_USER/DB_ADMIN_PASSWORD somente ao terminal privado,
+conforme [ATUALIZACAO_SEGURANCA.md](ATUALIZACAO_SEGURANCA.md). A conta web não deve
+criar usuários, redefinir senhas ou cadastrar MFA. Senhas novas são avaliadas localmente;
+15 caracteres sozinhos não bastam se a sequência for previsível.
+
 
 ```powershell
 .\.venv\Scripts\python -m flask --app app criar-usuario --login recepcionista --perfil recepcao
@@ -78,7 +92,7 @@ O último código utilizado não pode ser reutilizado; aguarde o próximo códig
 O passo do TOTP usa UTC, independentemente do fuso do servidor.
 
 Na tela de entrada, abra “Minha conta usa código de segurança” e preencha os seis dígitos.
-Em produção, contas admin precisam de MFA; a opção também está disponível à recepção.
+Em produção, todas as contas precisam de MFA; a opção também está disponível à recepção.
 Redefinir senha e configurar MFA revogam as sessões abertas. Recuperação de acesso é
 feita pelo responsável via terminal; não há recuperação por e-mail nesta versão.
 
@@ -100,13 +114,13 @@ certificado válido, firewall, backup e monitoramento. No `.env`:
 APP_ENV=production
 COOKIE_SECURE=1
 REQUIRE_ADMIN_MFA=1
+REQUIRE_MFA=1
 TRUSTED_HOSTS=hotel.seu-dominio.com.br
 TRUST_PROXY=0
 ```
 
 Habilite `TRUST_PROXY=1` somente se um único proxy controlado sobrescrever os cabeçalhos
-encaminhados e a porta WSGI não estiver acessível por outras máquinas. Também configure
-Waitress para confiar exclusivamente nesse proxy, seguindo sua documentação.
+encaminhados e a porta WSGI não estiver acessível por outras máquinas. Use o lançador `python servidor.py --producao`, que configura essa confiança no Waitress uma única vez.
 MySQL remoto em produção exige DB_SSL_CA e verificação do certificado/nome do servidor.
 O modo de produção exige as chaves e não aceita root nem senha de banco vazia.
 Esses controles não instalam certificado, criptografia de disco, firewall ou backups.
@@ -140,6 +154,8 @@ Esses controles não instalam certificado, criptografia de disco, firewall ou ba
 | seguranca.py | Políticas de ambiente, autenticação, MFA, sessões, CSRF e headers |
 | financeiro.py | Regras transacionais e limites dos pagamentos |
 | reserva.py | Disponibilidade, cálculo e movimentação das hospedagens |
+| backup.py / servidor.py | Backup cifrado, restauração isolada e entrada WSGI segura |
+| politicas.py / privacidade.py | Configuração estrita, política local de senhas e mascaramento |
 | auditoria.py | Eventos mínimos, no mesmo commit da operação |
 | operacoes.py | Tokens únicos de idempotência persistentes |
 | paginacao.py | Contagem e limites de consultas das listas |
@@ -156,7 +172,7 @@ Veja [CONTRIBUTING.md](CONTRIBUTING.md) para critérios de alteração.
 
 Crie um banco **descartável** cujo nome comece com `test_`, configure DB_NAME/DB_USER/
 DB_PASSWORD e uma SECRET_KEY de teste. Configure MFA_ENCRYPTION_KEY com uma chave de
-teste, APP_ENV=local, COOKIE_SECURE=0 e REQUIRE_ADMIN_MFA=0.
+teste, APP_ENV=local, COOKIE_SECURE=0 e REQUIRE_ADMIN_MFA=0 e REQUIRE_MFA=0.
 **A suíte limpa as tabelas desse banco a cada teste. Nunca use o banco do hotel.**
 
 ```powershell
@@ -168,7 +184,7 @@ teste, APP_ENV=local, COOKIE_SECURE=0 e REQUIRE_ADMIN_MFA=0.
 
 O GitHub Actions repete os testes com MySQL descartável. Dependabot propõe atualizações.
 O sucesso remoto depende da execução do workflow no GitHub; não substitui os testes locais.
-Resultados desta revisão estão em [RELATORIO.md](RELATORIO.md).
+Resultados desta revisão estão em [RELATORIO.md](RELATORIO.md) e no [PDF resumido](docs/relatorio-atualizacao-seguranca.pdf).
 
 ## Limites e operação contínua
 

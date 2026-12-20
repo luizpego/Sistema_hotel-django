@@ -4,13 +4,21 @@ Esta versão implementa controles de defesa em camadas. Não constitui certifica
 OWASP, PCI DSS, ISO 27001 ou de conformidade com a LGPD. Nenhum software pode garantir
 segurança absoluta; operação, infraestrutura, treinamento e revisões contínuas são necessários.
 
+## Atualização aplicada
+
+O procedimento atual de migração e operação está em
+[ATUALIZACAO_SEGURANCA.md](ATUALIZACAO_SEGURANCA.md). Os modelos de privilégios e
+proxy ficam em `deploy/`. Não foram aplicados automaticamente à infraestrutura real.
+A proteção de disco/banco em uso ainda depende da hospedagem; o backup lógico oferecido
+pelo aplicativo é cifrado com chave exclusiva e tem limite de 32 MiB.
+
 ## Riscos e controles
 
 | Risco | Controle no código | Responsabilidade operacional |
 | --- | --- | --- |
 | Acesso indevido | Hash scrypt do Werkzeug, CSRF, dois perfis, conta individual, revogação por banco | Revisar contas e permissões; proibir contas compartilhadas |
 | Tentativas de login | Bloqueio por conta após 5 erros por 15 min; limite compartilhado de 40 tentativas/IP/janela de 15 min, inclusive contas inexistentes | Rate limit no proxy, alertas e proteção contra DDoS; IP compartilhado pode limitar vários usuários |
-| Roubo de senha | TOTP PyOTP configurável para qualquer conta, obrigatório para admin em modo produção, segredo cifrado com Fernet e recusa de código reutilizado | TOTP não é resistente a phishing; proteger o autenticador e o terminal administrativo |
+| Roubo de senha | TOTP PyOTP configurável para qualquer conta, obrigatório para todos os perfis em modo produção, segredo cifrado com Fernet e recusa de código reutilizado | TOTP não é resistente a phishing; proteger o autenticador e o terminal administrativo |
 | Sessão roubada | Cookie HttpOnly/SameSite, Secure em produção; registro revogável no banco; inatividade 30 min e limite absoluto 8 h | HTTPS, relógio sincronizado, bloquear a estação de trabalho |
 | XSS/clickjacking | Escape Jinja, CSP sem inline, object-src none, frame-ancestors none, DENY, nosniff | Não introduzir conteúdo HTML confiável vindo de cadastros |
 | Injeção e integridade | SQL parametrizado, tabelas permitidas por lista fixa, Decimal, constraints e transações | Privilégio mínimo MySQL, atualizações e restauração testada |
@@ -40,8 +48,8 @@ Um futuro gateway deve usar checkout/tokenização do provedor e avaliação do 
    ou cofre do provedor. Nunca enviar chaves para Git ou e-mail. Backups do banco
    contêm segredos TOTP cifrados: guardar sua chave de recuperação em outro local.
    Perder a chave impede o login MFA; recuperá-la do cofre ou refazer o cadastro MFA pelo terminal autorizado.
-4. Ativar MFA de cada administrador ainda em modo local; só então configurar
-   `APP_ENV=production`, `COOKIE_SECURE=1`, `REQUIRE_ADMIN_MFA=1` e `TRUSTED_HOSTS`
+4. Ativar MFA de cada operador ainda em modo local; só então configurar
+   `APP_ENV=production`, `COOKIE_SECURE=1`, `REQUIRE_ADMIN_MFA=1`, `REQUIRE_MFA=1` e `TRUSTED_HOSTS`
    com o domínio real. O modo produção recusa configurações essenciais ausentes.
 5. Usar Waitress ligado apenas a 127.0.0.1 atrás de proxy HTTPS com certificado válido,
    TLS 1.2/1.3, redirecionamento HTTP e renovação monitorada. Não publicar `app.run`.

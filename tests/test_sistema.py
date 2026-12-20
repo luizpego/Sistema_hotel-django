@@ -55,6 +55,7 @@ class SistemaTest(unittest.TestCase):
                 "sessoes",
                 "limites_login",
                 "usuario_mfa",
+                "auditoria_contexto",
                 "auditoria",
                 "operacoes",
                 "pagamentos",
@@ -579,7 +580,8 @@ class SistemaTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 configurar(Flask("recusa"))
         with patch.dict(
-            os.environ, {"APP_ENV": "production", "COOKIE_SECURE": "1", "REQUIRE_ADMIN_MFA": "1"}
+            os.environ,
+            {"APP_ENV": "production", "COOKIE_SECURE": "1", "REQUIRE_ADMIN_MFA": "1", "REQUIRE_MFA": "1"},
         ):
             producao = Flask("producao", template_folder=app.template_folder, root_path=app.root_path)
             configurar(producao)
@@ -642,6 +644,159 @@ class SistemaTest(unittest.TestCase):
         self.assertCountEqual(resultados, ["registrado", "recusado"])
         self.assertEqual(len(consultar("SELECT id FROM pagamentos")), 1)
         self.assertEqual(len(consultar("SELECT id FROM auditoria WHERE evento='pagamento.registrado'")), 1)
+
+    def test_mfa_geral_cobre_recepcao_e_audita_falha(self):
+        import pyotp
+
+        from seguranca import cofre_mfa
+
+        self.postar("/sair")
+        with patch.dict(app.config, {"REQUIRE_MFA": True}):
+            self.postar("/login", {"login": "recepcao", "senha": self.senha})
+            self.assertEqual(self.client.get("/").status_code, 302)
+            usuario = consultar("SELECT id FROM usuarios WHERE login='recepcao'")[0]["id"]
+            self.assertTrue(
+                consultar(
+                    "SELECT id FROM auditoria WHERE evento='login.recusado' AND usuario_id=%s", (usuario,)
+                )
+            )
+            segredo = pyotp.random_base32()
+            executar(
+                "INSERT INTO usuario_mfa (usuario_id,segredo) VALUES (%s,%s)",
+                (usuario, cofre_mfa().encrypt(segredo.encode()).decode()),
+            )
+            self.postar(
+                "/login", {"login": "recepcao", "senha": self.senha, "codigo": pyotp.TOTP(segredo).now()}
+            )
+            self.assertEqual(self.client.get("/").status_code, 200)
+
+    def test_exigir_mfa_invalida_sessao_anterior_sem_segundo_fator(self):
+        with self.client.session_transaction() as sessao:
+            identificador = sessao["sessao_id"]
+            sessao.pop("mfa_verificado", None)
+        with patch.dict(app.config, {"REQUIRE_MFA": True}):
+            self.assertEqual(self.client.get("/").status_code, 302)
+        self.assertFalse(consultar("SELECT id FROM sessoes WHERE id=%s", (identificador,)))
+
+    def test_criacao_revogacao_e_contexto_auditados_sem_senha(self):
+        usuario = consultar("SELECT id FROM usuarios WHERE login='recepcao'")[0]["id"]
+        resultado = app.test_cli_runner().invoke(args=["revogar-sessoes", "recepcao"])
+        self.assertEqual(resultado.exit_code, 0, resultado.output)
+        self.assertTrue(
+            consultar("SELECT id FROM auditoria WHERE evento='usuario.criado' AND registro_id=%s", (usuario,))
+        )
+        self.assertTrue(
+            consultar(
+                "SELECT id FROM auditoria WHERE evento='sessoes.revogadas' AND registro_id=%s", (usuario,)
+            )
+        )
+        contexto = consultar("SELECT * FROM auditoria_contexto")
+        self.assertTrue(any(c["operador"] for c in contexto))
+        self.assertTrue(any(c["requisicao_id"] for c in contexto))
+        resultado = app.test_cli_runner().invoke(args=["exportar-auditoria", "--limite", "100"])
+        self.assertEqual(resultado.exit_code, 0, resultado.output)
+        self.assertNotIn(self.senha, resultado.output)
+        self.assertNotIn("senha_hash", resultado.output)
+        resposta = self.client.get("/")
+        self.assertRegex(resposta.headers["X-Request-ID"], r"^[a-f0-9]{32}$")
+
+    def test_listas_ocultam_documentos_mas_edicao_preserva_dados(self):
+        cliente, _, _ = self.cadastrar()
+        html = self.client.get("/clientes").get_data(as_text=True)
+        self.assertNotIn("52998224725", html)
+        self.assertIn("***.***.***-25", html)
+        self.assertNotIn("11999999999", html)
+        html = self.client.get(f"/clientes?editar={cliente}").get_data(as_text=True)
+        self.assertIn('value="52998224725"', html)
+
+    def test_backup_cifrado_restaura_sem_reativar_sessoes(self):
+        import tempfile
+        from pathlib import Path
+
+        from cryptography.fernet import Fernet
+
+        from backup import criar, ler, restaurar
+        from banco import conectar
+
+        destino = os.getenv("DB_RESTORE_TEST")
+        if not destino:
+            self.skipTest("Configure DB_RESTORE_TEST com banco vazio dedicado ao ensaio.")
+        cliente, quarto, _ = self.cadastrar()
+        self.reservar(cliente, quarto)
+        chave = Fernet.generate_key().decode()
+        with tempfile.TemporaryDirectory() as pasta, patch.dict(os.environ, {"BACKUP_ENCRYPTION_KEY": chave}):
+            arquivo = Path(pasta) / "hotel.enc"
+            criar(arquivo)
+            self.assertNotIn(b"52998224725", arquivo.read_bytes())
+            self.assertNotIn(b"Fict", arquivo.read_bytes())
+            dados = ler(arquivo)
+            self.assertEqual(len(dados["tabelas"]["clientes"]["linhas"]), 1)
+            with self.assertRaises(FileExistsError):
+                criar(arquivo)
+            restaurar(arquivo, destino)
+            with self.assertRaises(ValueError):
+                restaurar(arquivo, destino)
+            conexao = conectar(administrativo=True, banco=destino)
+            try:
+                cursor = conexao.cursor()
+                cursor.execute("SELECT cpf FROM clientes")
+                self.assertEqual(cursor.fetchone()[0], "52998224725")
+                cursor.execute("SELECT COUNT(*) FROM sessoes")
+                self.assertEqual(cursor.fetchone()[0], 0)
+                cursor.close()
+            finally:
+                conexao.close()
+            with self.assertRaises(ValueError):
+                restaurar(arquivo, os.environ["DB_NAME"])
+            alterado = bytearray(arquivo.read_bytes())
+            alterado[len(alterado) // 2] ^= 1
+            adulterado = Path(pasta) / "adulterado.enc"
+            adulterado.write_bytes(alterado)
+            with self.assertRaises(ValueError):
+                ler(adulterado)
+            with (
+                patch.dict(os.environ, {"BACKUP_ENCRYPTION_KEY": Fernet.generate_key().decode()}),
+                self.assertRaises(ValueError),
+            ):
+                ler(arquivo)
+
+    def test_permissoes_reais_impedem_alterar_acessos_e_apagar_trilha(self):
+        if os.getenv("TEST_RESTRICTED_USER") != "1":
+            self.skipTest("Configure as contas descartáveis do modelo de permissões.")
+        import mysql.connector
+
+        senha_banco = os.environ["DB_PASSWORD"]
+        usuario = consultar("SELECT id FROM usuarios WHERE login='admin'")[0]["id"]
+        with patch.dict(
+            os.environ,
+            {
+                "DB_USER": "hotel_app",
+                "DB_PASSWORD": senha_banco,
+                "DB_ADMIN_USER": "hotel_operador",
+                "DB_ADMIN_PASSWORD": senha_banco,
+            },
+        ):
+            self.assertEqual(self.client.get("/clientes").status_code, 200)
+            for sql in (
+                "UPDATE usuarios SET senha_hash=%s WHERE id=%s",
+                "UPDATE usuario_mfa SET segredo=%s WHERE usuario_id=%s",
+            ):
+                with self.assertRaises(mysql.connector.Error):
+                    executar(sql, ("modificacao-proibida", usuario))
+            with self.assertRaises(mysql.connector.Error):
+                executar("DELETE FROM auditoria WHERE usuario_id=%s", (usuario,))
+            resultado = app.test_cli_runner().invoke(
+                args=[
+                    "criar-usuario",
+                    "--login",
+                    "conta_nova",
+                    "--perfil",
+                    "recepcao",
+                    "--password",
+                    "Frase de teste exclusiva com quatro palavras 783!",
+                ]
+            )
+            self.assertEqual(resultado.exit_code, 0, resultado.output)
 
 
 if __name__ == "__main__":

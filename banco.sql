@@ -18,6 +18,11 @@ CREATE TABLE IF NOT EXISTS sessoes (
  expira_em DATETIME NOT NULL, ultima_atividade DATETIME NOT NULL,
  INDEX sessoes_usuario (usuario_id), INDEX sessoes_expiracao (expira_em)
 ) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS auditoria_contexto (
+ auditoria_id BIGINT PRIMARY KEY, requisicao_id CHAR(32) NULL,
+ operador VARCHAR(100) NOT NULL DEFAULT '',
+ FOREIGN KEY (auditoria_id) REFERENCES auditoria(id) ON DELETE RESTRICT
+) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS usuario_mfa (
  usuario_id INT PRIMARY KEY, segredo VARCHAR(255) NOT NULL, ultimo_passo BIGINT NOT NULL DEFAULT -1
 ) ENGINE=InnoDB;

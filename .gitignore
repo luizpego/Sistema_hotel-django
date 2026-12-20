@@ -47,6 +47,8 @@ instance/
 *.key
 *.p12
 *.pfx
+*.enc
+*.jsonl
 test-results/
 playwright-report/
 .ruff_cache/

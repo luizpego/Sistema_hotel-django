@@ -16,12 +16,12 @@ import pyotp
 from cryptography.fernet import Fernet
 from flask import abort, current_app, flash, g, redirect, render_template, request, session, url_for
 from werkzeug.exceptions import SecurityError
-from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from auditoria import registrar
-from banco import executar, transacao
+from banco import transacao
 from confirmacao import detalhes
+from politicas import ambiente, opcao, validar_senha
 from relogio import agora
 
 HASH_INEXISTENTE = generate_password_hash(secrets.token_urlsafe(32))
@@ -42,16 +42,26 @@ def cofre_mfa():
 
 
 def configurar(app):
-    producao = os.getenv("APP_ENV", "local") == "production"
+    producao = ambiente() == "production"
+    cookie_seguro = opcao("COOKIE_SECURE")
+    exigir_mfa = opcao("REQUIRE_MFA", producao)
+    exigir_admin_mfa = opcao("REQUIRE_ADMIN_MFA", producao)
+    confiar_proxy = opcao("TRUST_PROXY")
     chave = os.getenv("SECRET_KEY", "")
     if len(chave) < 48 or chave.startswith("troque-"):
         raise RuntimeError("Configure SECRET_KEY aleatória com pelo menos 48 caracteres no .env.")
     hosts = [h.strip() for h in os.getenv("TRUSTED_HOSTS", "localhost,127.0.0.1").split(",") if h.strip()]
     if not hosts or "*" in hosts:
         raise RuntimeError("Defina TRUSTED_HOSTS com nomes explícitos.")
-    if producao and (os.getenv("COOKIE_SECURE") != "1" or os.getenv("REQUIRE_ADMIN_MFA") != "1"):
-        raise RuntimeError("Produção exige COOKIE_SECURE=1 e REQUIRE_ADMIN_MFA=1.")
-    if producao and (os.getenv("DB_USER", "").lower() == "root" or not os.getenv("DB_PASSWORD")):
+    if producao and (not cookie_seguro or not exigir_mfa or not exigir_admin_mfa):
+        raise RuntimeError("Produção exige cookies seguros e MFA para todas as contas.")
+    if producao and os.getenv("FLASK_DEBUG", "0").lower() not in ("0", "false", ""):
+        raise RuntimeError("Depuração não é permitida em produção.")
+    if producao and (
+        not re.fullmatch(r"[a-zA-Z0-9_.-]{1,32}", os.getenv("DB_USER", ""))
+        or os.getenv("DB_USER", "").lower() == "root"
+        or not os.getenv("DB_PASSWORD")
+    ):
         raise RuntimeError("Produção exige usuário MySQL dedicado e senha.")
     if producao:
         cofre_mfa()
@@ -59,7 +69,7 @@ def configurar(app):
         SECRET_KEY=chave,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
-        SESSION_COOKIE_SECURE=os.getenv("COOKIE_SECURE") == "1",
+        SESSION_COOKIE_SECURE=cookie_seguro,
         SESSION_COOKIE_NAME="hotel_session",
         SESSION_REFRESH_EACH_REQUEST=False,
         PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
@@ -68,12 +78,13 @@ def configurar(app):
         MAX_FORM_PARTS=40,
         TRUSTED_HOSTS=hosts,
         PRODUCTION=producao,
-        REQUIRE_ADMIN_MFA=os.getenv("REQUIRE_ADMIN_MFA") == "1",
+        REQUIRE_ADMIN_MFA=exigir_admin_mfa,
+        REQUIRE_MFA=exigir_mfa,
+        TRUST_PROXY=confiar_proxy,
         SESSION_IDLE_SECONDS=30 * 60,
     )
-    # Só habilitar atrás de UM proxy controlado; a porta WSGI deve ser privada.
-    if os.getenv("TRUST_PROXY") == "1":
-        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=0, x_port=0, x_prefix=0)
+    # O servidor Waitress valida o peer e normaliza os cabeçalhos uma única vez.
+    # Não confiar diretamente em X-Forwarded-* recebido pelo Flask.
     app.before_request(proteger)
     app.after_request(cabecalhos)
     app.context_processor(contexto)
@@ -84,10 +95,12 @@ def configurar(app):
     app.cli.add_command(redefinir_senha)
     app.cli.add_command(revogar_sessoes)
     app.cli.add_command(limpar_seguranca)
+    app.cli.add_command(exportar_auditoria)
 
 
 def proteger():
     g.usuario = None
+    g.requisicao_id = secrets.token_hex(16)
     if isinstance(request.routing_exception, SecurityError):
         # Host inválido não possui URL adapter; não renderizar links com url_for.
         return "Endereço não autorizado.", 400
@@ -108,8 +121,13 @@ def proteger():
             )
             usuario = cursor.fetchone()
             momento = agora()
+            precisa_mfa = current_app.config["REQUIRE_MFA"] or (
+                usuario and usuario["perfil"] == "admin" and current_app.config["REQUIRE_ADMIN_MFA"]
+            )
+            mfa_da_sessao = not precisa_mfa or session.get("mfa_verificado") is True
             if (
                 usuario
+                and mfa_da_sessao
                 and usuario["expira_em"] > momento
                 and usuario["ultima_atividade"]
                 > momento - timedelta(seconds=current_app.config["SESSION_IDLE_SECONDS"])
@@ -178,6 +196,7 @@ def cabecalhos(resposta):
             "X-Content-Type-Options": "nosniff",
             "X-Frame-Options": "DENY",
             "Referrer-Policy": "no-referrer",
+            "X-Request-ID": g.get("requisicao_id", ""),
             "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
             "Cross-Origin-Opener-Policy": "same-origin",
             "Content-Security-Policy": "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
@@ -228,8 +247,10 @@ def login():
                         "SELECT * FROM usuario_mfa WHERE usuario_id=%s FOR UPDATE", (usuario["id"],)
                     )
                     mfa = cursor.fetchone()
-                    mfa_correto = not mfa and not (
-                        usuario["perfil"] == "admin" and current_app.config["REQUIRE_ADMIN_MFA"]
+                    mfa_correto = (
+                        not mfa
+                        and not current_app.config["REQUIRE_MFA"]
+                        and not (usuario["perfil"] == "admin" and current_app.config["REQUIRE_ADMIN_MFA"])
                     )
                     passo = None
                     if mfa and senha_correta and not bloqueado:
@@ -255,6 +276,8 @@ def login():
                             )
                         session.clear()
                         session["sessao_id"] = secrets.token_hex(32)
+                        # Marcador assinado invalida sessões anteriores à exigência de MFA.
+                        session["mfa_verificado"] = bool(mfa)
                         session.permanent = True
                         cursor.execute(
                             "INSERT INTO sessoes (id,usuario_id,expira_em,ultima_atividade) VALUES (%s,%s,%s,%s)",
@@ -269,7 +292,7 @@ def login():
                             (0 if ate else tentativas, ate, usuario["id"]),
                         )
                 if not valido:
-                    registrar(cursor, "login.recusado")
+                    registrar(cursor, "login.recusado", usuario_id=usuario["id"] if usuario else None)
         if valido:
             return redirect(url_for("inicio"))
         flash(
@@ -304,7 +327,7 @@ def configurar_mfa(login):
     codigo = click.prompt("Código de seis dígitos exibido pelo aplicativo", hide_input=True)
     if not otp.verify(codigo):
         raise click.ClickException("Código inválido. Nenhuma alteração realizada.")
-    with transacao() as cursor:
+    with transacao(administrativo=True) as cursor:
         cursor.execute(
             "SELECT id FROM usuarios WHERE login=%s AND ativo=1 FOR UPDATE", (login.strip().lower(),)
         )
@@ -326,9 +349,8 @@ def configurar_mfa(login):
 @click.password_option(confirmation_prompt=True)
 def redefinir_senha(login, password):
     """Recuperação administrativa local; não revela nem envia a senha anterior."""
-    if not 12 <= len(password) <= 128:
-        raise click.ClickException("A senha precisa ter de 12 a 128 caracteres.")
-    with transacao() as cursor:
+    validar_senha(password, login)
+    with transacao(administrativo=True) as cursor:
         cursor.execute("SELECT id FROM usuarios WHERE login=%s FOR UPDATE", (login.strip().lower(),))
         usuario = cursor.fetchone()
         if not usuario:
@@ -346,10 +368,12 @@ def redefinir_senha(login, password):
 @click.argument("login")
 def revogar_sessoes(login):
     """Encerra todos os acessos de uma conta sem alterar sua senha."""
-    executar(
-        "DELETE FROM sessoes WHERE usuario_id IN (SELECT id FROM usuarios WHERE login=%s)",
-        (login.strip().lower(),),
-    )
+    with transacao(administrativo=True) as cursor:
+        cursor.execute("SELECT id FROM usuarios WHERE login=%s FOR UPDATE", (login.strip().lower(),))
+        usuario = cursor.fetchone()
+        if usuario:
+            cursor.execute("DELETE FROM sessoes WHERE usuario_id=%s", (usuario["id"],))
+            registrar(cursor, "sessoes.revogadas", "usuarios", usuario["id"])
     click.echo("Sessões revogadas, se existentes.")
 
 
@@ -363,3 +387,22 @@ def limpar_seguranca():
         )
         cursor.execute("DELETE FROM limites_login WHERE janela < %s", (agora() - timedelta(days=1),))
     click.echo("Sessões expiradas e contadores antigos removidos. Auditoria preservada.")
+
+
+@click.command("exportar-auditoria")
+@click.option("--depois-id", type=click.IntRange(min=0), default=0)
+@click.option("--limite", type=click.IntRange(min=1, max=10000), default=1000)
+def exportar_auditoria(depois_id, limite):
+    """Exporta JSONL para coletor protegido; não inclui senhas, CPF nem corpo de requisições."""
+    import json
+
+    with transacao(administrativo=True) as cursor:
+        cursor.execute(
+            """SELECT a.*,c.requisicao_id,c.operador FROM auditoria a
+            LEFT JOIN auditoria_contexto c ON c.auditoria_id=a.id
+            WHERE a.id > %s ORDER BY a.id LIMIT %s""",
+            (depois_id, limite),
+        )
+        eventos = cursor.fetchall()
+    for evento in eventos:
+        click.echo(json.dumps(evento, default=str, ensure_ascii=False))
